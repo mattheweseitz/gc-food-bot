@@ -5,6 +5,9 @@ from google.oauth2.service_account import Credentials
 from datetime import datetime, timedelta
 import requests
 import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from delivery_state import DeliveryState
 
 # Configuration
 GOOGLE_CREDS_ENV_VAR = "GOOGLE_CREDS_JSON"
@@ -34,7 +37,7 @@ def get_google_credentials():
         raise ValueError(f"Invalid {GOOGLE_CREDS_ENV_VAR}.") from None
 
 
-def get_this_weeks_study():
+def get_this_weeks_study(today):
     try:
         credentials = get_google_credentials()
         gc = gspread.authorize(credentials)
@@ -52,7 +55,6 @@ def get_this_weeks_study():
     except Exception:
         raise JobError("Google Sheets read failed. Check spreadsheet access and API availability.") from None
 
-    today = datetime.now().date()
     start_of_week = today - timedelta(days=today.weekday())  # Monday
     end_of_week = start_of_week + timedelta(days=6)          # Sunday
 
@@ -87,30 +89,55 @@ def send_groupme_message(message):
     print("Message sent to GroupMe successfully.")
 
 
+def local_today():
+    timezone_name = os.getenv("BOT_TIMEZONE")
+    if not timezone_name:
+        return datetime.now().date()
+    try:
+        return datetime.now(ZoneInfo(timezone_name)).date()
+    except ZoneInfoNotFoundError:
+        raise JobError("Set BOT_TIMEZONE to a valid IANA time zone.") from None
+
+
 def main():
-    today = datetime.now().weekday()
-    print(f"Today is weekday #{today}")
-    # Get the current day of the week (0 = Monday, 6 = Sunday)
-    if datetime.now().weekday() == 0:
-        if not GROUPME_BOT_ID or not GROUPME_BOT_ID.strip():
-            raise JobError("Missing GROUPME_BOT_ID.")
-        print("Starting Bible Study Notifier...")
-        details = get_this_weeks_study()
-        if not details:
-            print("No details found for this week. Exiting.")
-            return
+    today = local_today()
+    if today.weekday() != 0:
+        print(f"Bypassing GC bot because today is {today:%A}.")
+        return
 
-        msg = MESSAGE + (
-            f"📅 Study is on *{details['Night']}* ({details['Date']})\n"
-            f"🍽 Dinner: {details['Dinner']}\n"
-            f"📜 Passage: {details['Passage']}\n\n"
-            f"See you there!"
-        )
+    if not GROUPME_BOT_ID or not GROUPME_BOT_ID.strip():
+        raise JobError("Missing GROUPME_BOT_ID.")
+    details = get_this_weeks_study(today)
+    if not details:
+        print("No details found for this week. Exiting.")
+        return
 
+    msg = MESSAGE + (
+        f"📅 Study is on *{details['Night']}* ({details['Date']})\n"
+        f"🍽 Dinner: {details['Dinner']}\n"
+        f"📜 Passage: {details['Passage']}\n\n"
+        "See you there!"
+    )
+
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
         send_groupme_message(msg)
-    else:
-        today = datetime.now()
-        print(f"Bypassing GC bot because today is {today.strftime('%A')}")
+        return
+
+    study_date = datetime.strptime(details["Date"], "%m/%d/%Y").date()
+    try:
+        with DeliveryState(database_url) as delivery:
+            status = delivery.reserve(study_date)
+            if status == "sent":
+                print(f"Reminder already sent for {study_date}.")
+                return
+            if status == "pending":
+                raise JobError(f"Delivery for {study_date} is pending review.")
+            send_groupme_message(msg)
+            delivery.mark_sent(study_date)
+    except DeliveryState.Error:
+        raise JobError("Delivery state database failed. Check the reservation before retrying.") from None
+
 
 if __name__ == "__main__":
     try:
