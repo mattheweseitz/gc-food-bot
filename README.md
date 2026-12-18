@@ -1,30 +1,12 @@
+# GC Food Bot
 
-GC-Schedule Spreadsheet Link:
-https://docs.google.com/spreadsheets/d/1AHqHIE94mWCxdjJEJgV3Kf1zbDW4xcjivPI3QmA48s0/edit?usp=sharing
+This bot sends a weekly GroupMe attendance reminder using a Google Sheet.
 
+## Google Sheets setup on Heroku
 
+1. Enable the Google Sheets API in the bot's Google Cloud project.
+2. Use a dedicated service account. Share the schedule spreadsheet with its service account email as a **Viewer**. The first tab is the schedule.
+3. In the Heroku dashboard under **Settings → Config Vars**, set `GOOGLE_SHEET_ID` to the spreadsheet ID between `/d/` and `/edit` in its URL. Set `GOOGLE_CREDS_JSON` to the raw service account JSON, including the braces and JSON escaping. Keep the key out of source and terminal output.
+4. Deploy with both new vars present. After confirming the new deployment works, remove the legacy `GOOGLE_CREDS_BASE64` var. If the old key was exposed, revoke it in Google Cloud and use a replacement.
 
-
-## How to Base64 Encode Your Google Credentials and Set the Environment Variable on Heroku
-
-### 1. Base64 Encode the `google-creds.json` File
-
-#### On UNIX/macOS/Linux
-
-Run the following command in your terminal:
-
-```bash
-base64 google-creds.json > google-creds.b64
-cat google-creds.b64
-
-#### On Windows
-python encode_creds.py
-
-### 2. Set the Environment Variable on Heroku
-heroku config:set GOOGLE_CREDS_BASE64='paste_the_base64_string_here'
-
-### 3. Verify the Environment Variable is set
-heroku config:get GOOGLE_CREDS_BASE64
-
-### 4. Remove Env Variable if needed
-heroku config:unset GOOGLE_CREDS_BASE64
+Review the spreadsheet's sharing settings if it contains private group information.
