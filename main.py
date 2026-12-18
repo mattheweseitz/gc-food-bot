@@ -1,5 +1,6 @@
 import os
 import json
+import base64
 import gspread
 from google.oauth2.service_account import Credentials
 from datetime import datetime, timedelta
@@ -8,6 +9,7 @@ import requests
 # Configuration
 GOOGLE_CREDS_ENV_VAR = "GOOGLE_CREDS_JSON"
 GOOGLE_SHEET_ID_ENV_VAR = "GOOGLE_SHEET_ID"
+DEFAULT_GOOGLE_SHEET_ID = "1AHqHIE94mWCxdjJEJgV3Kf1zbDW4xcjivPI3QmA48s0"
 GROUPME_BOT_ID = os.getenv("GROUPME_BOT_ID")
 MESSAGE = (
     "This is your friendly Forest Ridge Bot asking you to please give a thumbs "
@@ -18,15 +20,17 @@ SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 
 def get_google_credentials():
     raw_credentials = os.environ.get(GOOGLE_CREDS_ENV_VAR)
-    if not raw_credentials:
-        raise ValueError(f"Missing {GOOGLE_CREDS_ENV_VAR}.")
-
     try:
+        if not raw_credentials:
+            legacy_credentials = os.environ.get("GOOGLE_CREDS_BASE64")
+            if not legacy_credentials:
+                raise ValueError("Missing Google Sheets credentials.")
+            raw_credentials = base64.b64decode(legacy_credentials).decode("utf-8")
         return Credentials.from_service_account_info(
             json.loads(raw_credentials), scopes=SCOPES
         )
     except (TypeError, ValueError):
-        raise ValueError(f"Invalid {GOOGLE_CREDS_ENV_VAR}.") from None
+        raise ValueError("Missing or invalid Google Sheets credentials.") from None
 
 
 def get_this_weeks_study():
@@ -39,9 +43,7 @@ def get_this_weeks_study():
         return None
 
     try:
-        sheet_id = os.environ.get(GOOGLE_SHEET_ID_ENV_VAR)
-        if not sheet_id:
-            raise ValueError(f"Missing {GOOGLE_SHEET_ID_ENV_VAR}.")
+        sheet_id = os.environ.get(GOOGLE_SHEET_ID_ENV_VAR) or DEFAULT_GOOGLE_SHEET_ID
         sheet = gc.open_by_key(sheet_id).sheet1
         data = sheet.get_all_records()
         print(f"Fetched {len(data)} rows from the configured spreadsheet.")
