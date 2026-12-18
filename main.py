@@ -52,26 +52,50 @@ def get_this_weeks_study(today):
     try:
         sheet_id = os.environ.get(GOOGLE_SHEET_ID_ENV_VAR) or DEFAULT_GOOGLE_SHEET_ID
         sheet = gc.open_by_key(sheet_id).sheet1
-        data = sheet.get_all_records()
-        print(f"Fetched {len(data)} rows from the configured spreadsheet.")
+        data = sheet.get_all_values()
     except Exception:
         raise JobError("Google Sheets read failed. Check spreadsheet access and API availability.") from None
 
-    start_of_week = today - timedelta(days=today.weekday())  # Monday
-    end_of_week = start_of_week + timedelta(days=6)          # Sunday
+    return select_study(data, today)
 
-    for row_number, row in enumerate(data, start=2):
+
+def select_study(values, today):
+    """Return the earliest study in the Monday-Sunday window."""
+    required = {"Date", "Night", "Dinner", "Passage"}
+    headers = [value.strip() for value in values[0]] if values else []
+    missing = required.difference(headers)
+    if missing:
+        raise JobError(f"Missing schedule columns: {', '.join(sorted(missing))}.")
+    if any(headers.count(name) > 1 for name in required):
+        raise JobError("The schedule contains duplicate required columns.")
+
+    start_of_week = today - timedelta(days=today.weekday())
+    end_of_week = start_of_week + timedelta(days=6)
+    matches = []
+    for row_number, cells in enumerate(values[1:], start=2):
+        if not any(cell.strip() for cell in cells):
+            continue
+        row = dict(zip(headers, cells))
         try:
-            study_date = datetime.strptime(row["Date"], "%m/%d/%Y").date()
-        except (KeyError, TypeError, ValueError):
+            study_date = datetime.strptime(row.get("Date", "").strip(), "%m/%d/%Y").date()
+        except ValueError:
             print(f"WARNING: Invalid date in spreadsheet row {row_number}.")
             continue
         if start_of_week <= study_date <= end_of_week:
-            print(f"Found a study in spreadsheet row {row_number}.")
-            return row
+            row["Date"] = row["Date"].strip()
+            matches.append((study_date, row_number, row))
 
-    print("No Bible study scheduled for this week.")
-    return None
+    if not matches:
+        print("No Bible study scheduled for this week.")
+        return None
+
+    _, row_number, row = min(matches, key=lambda match: match[:2])
+    if len(matches) > 1:
+        print(f"WARNING: Multiple studies this week. Using spreadsheet row {row_number}.")
+    if not all(row.get(field, "").strip() for field in ("Night", "Dinner", "Passage")):
+        raise JobError(f"Missing study details in spreadsheet row {row_number}.")
+    return row
+
 
 def send_groupme_message(message):
     url = "https://api.groupme.com/v3/bots/post"
