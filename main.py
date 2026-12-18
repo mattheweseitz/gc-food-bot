@@ -10,7 +10,6 @@ import requests
 GOOGLE_CREDS_ENV_VAR = "GOOGLE_CREDS_BASE64"
 GOOGLE_SHEET_NAME = "GC-Schedule"
 GROUPME_BOT_ID = os.getenv("GROUPME_BOT_ID")
-# GROUPME_BOT_ID = "dea34be60fd4efa15e551ec965" # Use this Bot ID to test the script
 MESSAGE = (
     "This is your friendly Forest Ridge Bot asking you to please give a thumbs "
     "up if you're coming this week and post below if you can bring anything!\n\n"
