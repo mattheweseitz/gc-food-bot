@@ -5,6 +5,7 @@ import gspread
 from google.oauth2.service_account import Credentials
 from datetime import datetime, timedelta
 import requests
+import sys
 
 # Configuration
 GOOGLE_CREDS_ENV_VAR = "GOOGLE_CREDS_JSON"
@@ -17,6 +18,10 @@ MESSAGE = (
 )
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
+
+class JobError(Exception):
+    """An operational error safe to report in job logs."""
+
 
 def get_google_credentials():
     raw_credentials = os.environ.get(GOOGLE_CREDS_ENV_VAR)
@@ -38,31 +43,30 @@ def get_this_weeks_study():
         credentials = get_google_credentials()
         gc = gspread.authorize(credentials)
         print("Successfully authenticated with Google Sheets.")
-    except Exception as e:
-        print(f"ERROR: Google Sheets authentication failed - {e}")
-        return None
+    except Exception:
+        raise JobError("Google Sheets authentication failed. Check the service account configuration.") from None
 
     try:
         sheet_id = os.environ.get(GOOGLE_SHEET_ID_ENV_VAR) or DEFAULT_GOOGLE_SHEET_ID
         sheet = gc.open_by_key(sheet_id).sheet1
         data = sheet.get_all_records()
         print(f"Fetched {len(data)} rows from the configured spreadsheet.")
-    except Exception as e:
-        print(f"ERROR: Failed to open or read sheet - {e}")
-        return None
+    except Exception:
+        raise JobError("Google Sheets read failed. Check spreadsheet access and API availability.") from None
 
     today = datetime.now().date()
     start_of_week = today - timedelta(days=today.weekday())  # Monday
     end_of_week = start_of_week + timedelta(days=6)          # Sunday
 
-    for row in data:
+    for row_number, row in enumerate(data, start=2):
         try:
-            study_date = datetime.strptime(row['Date'], "%m/%d/%Y").date()
-            if start_of_week <= study_date <= end_of_week:
-                print(f"Found study scheduled for this week: {row}")
-                return row
-        except Exception as e:
-            print(f"WARNING: Failed to parse date in row {row} - {e}")
+            study_date = datetime.strptime(row["Date"], "%m/%d/%Y").date()
+        except (KeyError, TypeError, ValueError):
+            print(f"WARNING: Invalid date in spreadsheet row {row_number}.")
+            continue
+        if start_of_week <= study_date <= end_of_week:
+            print(f"Found a study in spreadsheet row {row_number}.")
+            return row
 
     print("No Bible study scheduled for this week.")
     return None
@@ -74,19 +78,24 @@ def send_groupme_message(message):
         "text": message
     }
     try:
-        response = requests.post(url, json=payload)
-        if response.status_code == 202:
-            print("Message sent to GroupMe successfully.")
-        else:
-            print(f"ERROR: GroupMe message failed - {response.status_code}, {response.text}")
-    except Exception as e:
-        print(f"ERROR: Exception while sending GroupMe message - {e}")
+        response = requests.post(
+            url, json=payload, timeout=(5, 15), allow_redirects=False
+        )
+    except requests.RequestException:
+        raise JobError("GroupMe request failed. Delivery status may be unknown.") from None
+
+    if response.status_code != 202:
+        raise JobError(f"GroupMe returned HTTP {response.status_code}.")
+    print("Message sent to GroupMe successfully.")
+
 
 def main():
     today = datetime.now().weekday()
     print(f"Today is weekday #{today}")
     # Get the current day of the week (0 = Monday, 6 = Sunday)
     if datetime.now().weekday() == 0:
+        if not GROUPME_BOT_ID or not GROUPME_BOT_ID.strip():
+            raise JobError("Missing GROUPME_BOT_ID.")
         print("Starting Bible Study Notifier...")
         details = get_this_weeks_study()
         if not details:
@@ -106,4 +115,8 @@ def main():
         print(f"Bypassing GC bot because today is {today.strftime('%A')}")
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except JobError as error:
+        print(f"ERROR: {error}", file=sys.stderr)
+        sys.exit(1)
