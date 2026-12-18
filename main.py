@@ -1,38 +1,33 @@
 import os
 import json
-import base64
 import gspread
-from oauth2client.service_account import ServiceAccountCredentials
+from google.oauth2.service_account import Credentials
 from datetime import datetime, timedelta
 import requests
 
 # Configuration
-GOOGLE_CREDS_ENV_VAR = "GOOGLE_CREDS_BASE64"
-GOOGLE_SHEET_NAME = "GC-Schedule"
+GOOGLE_CREDS_ENV_VAR = "GOOGLE_CREDS_JSON"
+GOOGLE_SHEET_ID_ENV_VAR = "GOOGLE_SHEET_ID"
 GROUPME_BOT_ID = os.getenv("GROUPME_BOT_ID")
 MESSAGE = (
     "This is your friendly Forest Ridge Bot asking you to please give a thumbs "
     "up if you're coming this week and post below if you can bring anything!\n\n"
 )
 
-SCOPES = [
-    "https://spreadsheets.google.com/feeds",
-    "https://www.googleapis.com/auth/drive"
-]
+SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 
 def get_google_credentials():
-    b64_creds = os.environ.get(GOOGLE_CREDS_ENV_VAR)
-    if not b64_creds:
-        raise ValueError("Environment variable GOOGLE_CREDS_BASE64 is missing.")
-    
+    raw_credentials = os.environ.get(GOOGLE_CREDS_ENV_VAR)
+    if not raw_credentials:
+        raise ValueError(f"Missing {GOOGLE_CREDS_ENV_VAR}.")
+
     try:
-        creds_json = base64.b64decode(b64_creds).decode("utf-8")
-        creds_dict = json.loads(creds_json)
-        credentials = ServiceAccountCredentials.from_json_keyfile_dict(creds_dict, SCOPES)
-        print("Successfully loaded Google credentials from environment.")
-        return credentials
-    except Exception as e:
-        raise ValueError(f"Failed to load Google credentials: {e}")
+        return Credentials.from_service_account_info(
+            json.loads(raw_credentials), scopes=SCOPES
+        )
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid {GOOGLE_CREDS_ENV_VAR}.") from None
+
 
 def get_this_weeks_study():
     try:
@@ -44,9 +39,12 @@ def get_this_weeks_study():
         return None
 
     try:
-        sheet = gc.open(GOOGLE_SHEET_NAME).sheet1
+        sheet_id = os.environ.get(GOOGLE_SHEET_ID_ENV_VAR)
+        if not sheet_id:
+            raise ValueError(f"Missing {GOOGLE_SHEET_ID_ENV_VAR}.")
+        sheet = gc.open_by_key(sheet_id).sheet1
         data = sheet.get_all_records()
-        print(f"Fetched {len(data)} rows from sheet '{GOOGLE_SHEET_NAME}'.")
+        print(f"Fetched {len(data)} rows from the configured spreadsheet.")
     except Exception as e:
         print(f"ERROR: Failed to open or read sheet - {e}")
         return None
